@@ -1,34 +1,53 @@
 # Defilade MCP
 
-Unofficial read-only alpha for local offline mod development. Requires Node.js 22+ and [DefiladeSE API v4](https://github.com/P3LAYModding/DefiladeSE). Game integration is experimental. CI tests the server against synthetic data only.
+Connect Codex, Claude Desktop, Cursor or another local MCP client to Defilade. Inspect a running game, capture screenshots and reload mods. Unofficial, offline use only.
 
-## Setup
+## Install
 
-1. Launch Defilade once, quit and install the compatible extender following its platform guide. Back up original files first.
-2. Run `npm ci --ignore-scripts` then `npm test` in this checkout.
-3. Run `node server.js --install` once. This copies only our mod into the Godot user directory. To update, move the old mods/defilade_mcp folder outside mods first.
-4. Launch offline and check Defilade MCP in F9. Register the server in your agent and restart the session.
+1. Install Node.js 22+ and Git. Run Defilade once, then close it.
+2. Back up the game and install [DefiladeSE](https://github.com/P3LAYModding/DefiladeSE/releases) for your platform.
+3. Run these commands in a terminal.
 
-Set DEFILADE_DATA for both installation and client if needed. Point it to the directory containing mods and logs. Defaults under Godot/app_userdata/Defilade use macOS Library/Application Support or Windows %APPDATA%. Linux uses lowercase godot under XDG_DATA_HOME or ~/.local/share. For Proton use the actual Windows profile inside the Steam prefix. Linux game and loader compatibility unverified.
-
-### Codex config.toml
-```toml
-[mcp_servers.defilade]
-command = "node"
-args = ["/absolute/path/server.js"]
+```sh
+git clone https://github.com/Masssana/defilade-mcp.git
+cd defilade-mcp
+npm ci --ignore-scripts
+node server.js --install
 ```
 
-### Claude Desktop, Cursor and similar stdio clients
+The installer copies the bridge into Godot's user folder. For upgrades move the old mods/defilade_mcp folder outside mods first. For custom paths set DEFILADE_DATA to the folder containing mods and logs in both the terminal and MCP client.
+
+## Connect
+
+For Codex, replace the path with the absolute path to your copy.
+
+```sh
+codex mcp add defilade -- node "/absolute/path/defilade-mcp/server.js"
+```
+
+For clients using mcpServers, add this to their MCP settings.
+
 ```json
-{"mcpServers":{"defilade":{"command":"node","args":["/absolute/path/server.js"]}}}
+{"mcpServers":{"defilade":{"command":"node","args":["C:/projects/defilade-mcp/server.js"]}}}
 ```
-Use absolute paths (Windows example C:/projects/defilade-mcp/server.js). Use the full Node executable path if GUI apps cannot find it.
 
-## Smoke test
+Restart your agent, launch the game offline and check F9. Try asking:
 
-Ask the agent to call ping (server only), game_status, get_scene_tree with prefix /root, then inspect_node with an exact returned path. Change scenes and check again. After quitting, game_status should fail within five seconds.
+- Check game_status and search_nodes for Main.
+- Show the properties and methods of /root/Main and capture a screenshot.
+- Reload all mods and check for errors.
 
-The GDScript mod publishes user://defilade-mcp.json approximately every simulated second. The server validates schema 1 and rejects files older than five seconds. Sampling covers up to 512 nodes breadth first in the local process. Slow simulation can cause timeouts. No battle worker synchronization, game control, log access or automatic reload yet. Treat scene strings as untrusted data. Agents may send tool output to their providers. Disable the mod before multiplayer.
+## Tools
 
-## Git Flow
-Branch feature/* from develop, merge back via review. Cut release/* for stabilization, merge into main, tag vX.Y.Z and merge back into develop. Branch hotfix/* from main and merge into both. Keep game files and local snapshots out of Git.
+- ping checks the server. game_status and get_scene_tree read a snapshot of up to 512 nodes.
+- search_nodes scans the full local tree. Use query, offset and limit to page results. inspect_node takes an exact path.
+- get_properties returns types and short scalar values. get_methods lists signatures.
+- dump_api overwrites defilade-mcp/api.json in game user data. It indexes live nodes, singletons and reflected members per class/script. Unloaded scenes and other processes are outside its scope. Large dumps can pause a frame.
+- game_screenshot returns a PNG. get_logs and get_errors read the last 256 KiB of godot.log.
+- reload_mods requires confirm=true and executes all installed mods again. Only install trusted code. Check logs for individual failures.
+
+The server uses stdio and local JSON files. Logs, scene data and images may reach your agent provider. Review before sharing.
+
+Tested on macOS with Defilade 0.1.277 and DefiladeSE 1.3.0. Windows and Linux have server CI only. Proton requires a compatible loader and DEFILADE_DATA pointing inside the prefix.
+
+Run npm test for synthetic tests. Run node live.js from the repo in the offline main menu to exercise all tools, overwrite the dump and reload all mods.
