@@ -13,7 +13,7 @@ test("stdio inspection and stale data", async t=>{
   t.after(async()=>{await client.close(); await rm(dir,{recursive:true});});
   await client.connect(new StdioClientTransport({command:process.execPath,args:["server.js"],env:{DEFILADE_DATA:dir}}));
   const call=(name,args={})=>client.callTool({name,arguments:args});
-  assert.equal((await client.listTools()).tools.length,4);
+  assert.equal((await client.listTools()).tools.length,12);
   assert.equal((await call("ping")).content[0].text,'{"ok":true}');
   assert.ok((await call("game_status")).isError);
   const node={path:"/root",type:"Window",children:0};

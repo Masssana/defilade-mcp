@@ -19,7 +19,7 @@ if (process.argv.includes("--install")) {
   process.exit(0);
 }
 
-const server = new McpServer({ name:"defilade", version:"0.1.0-alpha.1" });
+const server = new McpServer({ name:"defilade", version:"0.2.0" });
 const schema = z.object({
   schema:z.literal(1), fps:z.number(), paused:z.boolean(), truncated:z.boolean(),
   nodes:z.array(z.object({path:z.string(), type:z.string(), children:z.number()})).max(512)
@@ -35,9 +35,9 @@ async function snapshot() {
   } finally { await file.close(); }
 }
 function tool(name, description, inputSchema, run) {
-  server.registerTool(name, { description, inputSchema, annotations:{readOnlyHint:true} }, async args => {
+  server.registerTool(name, { description, inputSchema, annotations:{readOnlyHint:!["reload_mods","dump_api"].includes(name)} }, async args => {
     try {
-      return {content:[{type:"text", text:JSON.stringify(await run(args))}]};
+      const result = await run(args); return {content:[result.png ? {type:"image",mimeType:"image/png",data:result.png} : {type:"text",text:JSON.stringify(result)}]};
     } catch (e) {
       return {isError:true, content:[{type:"text",text:e.code === "ENOENT"
         ? "No snapshot. Check DefiladeSE, offline mode and DEFILADE_DATA." : e.message}]};
@@ -53,9 +53,61 @@ tool("get_scene_tree","List sampled nodes by path prefix",{prefix:z.string().opt
   const {nodes,truncated} = await snapshot();
   return {truncated,nodes:nodes.filter(n=>n.path.startsWith(prefix))};
 });
-tool("inspect_node","Find exact sampled path",{path:z.string()},async ({path})=>{
+tool("inspect_node","Inspect a scene path, falling back to the live tree",{path:z.string()},async ({path})=>{
   const node = (await snapshot()).nodes.find(n=>n.path===path);
-  if (!node) throw Error("Path outside snapshot");
+  if (!node) return rpc("inspect",{path});
   return node;
 });
+
+import { randomUUID } from "node:crypto";
+import { readFile, writeFile, rename, rm } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
+
+async function rpc(op, args={}) {
+  await snapshot();
+  const base = join(dir,"defilade-mcp",randomUUID().replaceAll("-",""));
+  try {
+    await writeFile(base+".tmp",JSON.stringify({...args,op,time:Date.now()/1000}),{flag:"wx"});
+    await rename(base+".tmp",base+".req");
+    const deadline = Date.now()+20000;
+    while(Date.now()<deadline) {
+      await sleep(80);
+      let raw;
+      try { raw=await readFile(base+".json","utf8"); }
+      catch(e) { if(e.code==="ENOENT") continue; throw e; }
+      const result=JSON.parse(raw);
+      if(result.error) throw Error(result.error);
+      return result;
+    }
+    throw Error("Bridge timeout. Check offline mode and mod version.");
+  } finally {
+    for(const ext of [".req",".tmp",".json"]) await rm(base+ext,{force:true});
+  }
+}
+const page={query:z.string().max(256).default(""),offset:z.number().int().min(0).max(1e7).default(0),limit:z.number().int().min(1).max(100).default(30)};
+const target={...page,path:z.string().regex(/^\/root(?:\/[^:]+)?$/)};
+tool("search_nodes","Search all live paths and classes",page,a=>rpc("search",a));
+tool("get_properties","List property types and short scalar values",target,a=>rpc("properties",a));
+tool("get_methods","Read method signatures",target,a=>rpc("methods",a));
+tool("dump_api","Overwrite local api.json with live scene API",{},()=>rpc("dump"));
+tool("game_screenshot","Capture current viewport as PNG",{},()=>rpc("screen"));
+tool("reload_mods","Reload ALL installed mods including this bridge",{confirm:z.literal(true)},async()=>{
+  const before=await rpc("reload");
+  await sleep(1300);
+  const after=await rpc("session");
+  if(!after.session || before.session===after.session) throw Error("Reload not confirmed");
+  return {reloaded:true};
+});
+async function logs({lines},errors) {
+  const f=await open(join(dir,"logs","godot.log"));
+  try {
+    const {size}=await f.stat();
+    const buf=Buffer.alloc(Math.min(size,262144));
+    await f.read(buf,0,buf.length,size-buf.length);
+    return buf.toString().split(/\r?\n/).filter(s=>s && (!errors || /error|exception|failed/i.test(s))).slice(-lines);
+  } finally { await f.close(); }
+}
+const rows={lines:z.number().int().min(1).max(200).default(30)};
+tool("get_logs","Tail local Godot log",rows,a=>logs(a,false));
+tool("get_errors","Find recent error lines",rows,a=>logs(a,true));
 await server.connect(new StdioServerTransport());
